@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#050914">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Бермудский Треугольник V5</title>
+<!--
+ПРАВИЛА FIRESTORE (обязательно вставь в Firebase > Firestore > Rules, иначе любой сможет читерить и банить):
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function isAdmin(){ return get(/databases/$(db)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true; }
+    match /users/{uid} {
+      allow read: if request.auth != null;
+      allow create: if request.auth.uid == uid && request.resource.data.banned == false && !('isAdmin' in request.resource.data);
+      allow update: if isAdmin() || (request.auth.uid == uid && !exists(/databases/$(db)/documents/bans/$(request.auth.uid)) && (
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['banned','isAdmin','resetToken','adminCode'])
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isAdmin','adminCode'])
+            && request.resource.data.isAdmin == true
+            && exists(/databases/$(db)/documents/admincodes/$(request.resource.data.adminCode)))));
+    }
+    match /admin/{id} { allow read, write: if isAdmin(); }
+    match /admincodes/{id} { allow read, write: if isAdmin(); }
+    match /events/{id} { allow read: if request.auth != null; allow write: if isAdmin(); }
+    match /gifts/{id} { allow create: if isAdmin(); allow read, delete: if isAdmin() || resource.data.uid == request.auth.uid; }
+    match /promos/{code} {
+      allow get: if request.auth != null; allow list, write: if isAdmin();
+      match /used/{uid} { allow read: if request.auth != null; allow delete: if isAdmin();
+        allow create: if request.auth.uid == uid && !exists(/databases/$(db)/documents/bans/$(request.auth.uid)); }
+    }
+    match /bans/{uid} { allow read: if request.auth != null && (request.auth.uid == uid || isAdmin()); allow write: if isAdmin();
+      allow create: if request.auth.uid == uid && request.resource.data.reason == 'Автокликер (авто)'; }
+    match /devbans/{d} { allow get: if true; allow list, write: if isAdmin(); }
+    match /achievements/{id} {
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid && request.resource.data.msg.size() <= 60
+        && !exists(/databases/$(db)/documents/bans/$(request.auth.uid));
+      allow read, delete: if isAdmin();
+    }
+  }
+}
+Первый админ: Firestore > Start collection > admincodes > Document ID = твой код админа (поле creator = true). Потом в игре Настройки > «Код админа».
+-->
+<style>
+:root{--rgb:0,229,255;--glow:#14367a;--c:#00e5ff;--g:#ffd24a;--p:#ff3df0;--bg:#050914;--card:rgba(12,26,56,.72);--line:rgba(var(--rgb),.22)}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+html,body{height:100%;overflow:hidden;background:#050914 !important;background:var(--bg) !important;color:#fff;font-family:'Russo One',sans-serif}
+body::before{content:"";position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;background:
+radial-gradient(1.5px 1.5px at 12% 22%,rgba(255,255,255,0.60),transparent),radial-gradient(1px 1px at 72% 14%,rgba(255,255,255,0.47),transparent),
+radial-gradient(1.5px 1.5px at 38% 70%,rgba(0,238,255,0.60),transparent),radial-gradient(1px 1px at 88% 58%,rgba(255,255,255,0.47),transparent),
+radial-gradient(1px 1px at 55% 40%,rgba(255,102,255,0.53),transparent),radial-gradient(ellipse at 50% 28%,var(--glow) 0,rgba(5,9,20,0) 62%);animation:tw 7s ease-in-out infinite alternate}
+@keyframes tw{to{opacity:.7}}
+button{font-family:inherit;outline:none}
+/* вход */
+#auth{position:fixed;top:0;left:0;right:0;bottom:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--bg)}
+.box{width:100%;max-width:330px;padding:22px;border-radius:20px;text-align:center;background:var(--card);border:1px solid var(--line);box-shadow:0 0 50px rgba(var(--rgb),.15);backdrop-filter:blur(10px)}
+.box h2{font:900 20px Orbitron,sans-serif;color:var(--c);margin-bottom:14px;letter-spacing:1px}
+.inp{width:100%;padding:11px;margin-bottom:10px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:#fff;font-family:inherit;outline:none}
+.inp:focus{border-color:var(--c)}
+.btn{width:100%;padding:11px;margin-bottom:8px;border-radius:var(--rad,10px);border:1px solid var(--c);background:rgba(var(--rgb),.1);color:var(--c);font-size:13px;cursor:pointer;transition:.15s}
+.btn:active{transform:scale(.96)}.btn.gold{border-color:var(--g);color:var(--g);background:rgba(255,210,74,.1)}
+.btn.red{border-color:#ff4d4d;color:#ff4d4d;background:rgba(255,77,77,.1)}.btn.dim{border-color:#555;color:#999;background:none;font-size:11px}
+.btn:disabled{opacity:.4}
+.err{color:#ff5555;font-size:12px;margin-bottom:8px;min-height:14px}
+.link{font-size:11px;color:var(--c);text-decoration:underline;cursor:pointer;display:block;margin-top:12px}
+.avs{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:12px 0}
+.av{width:50px;height:50px;margin:0 auto;border-radius:50%;border:2px solid #2a3558;display:flex;align-items:center;justify-content:center;font-size:20px;cursor:pointer;background:#0a1330;transition:.15s}
+.av.sel{border-color:var(--c);box-shadow:0 0 16px rgba(var(--rgb),.6);transform:scale(1.12)}
+/* игра */
+#app{position:fixed;top:0;left:0;right:0;bottom:0;display:none;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+.top{display:flex;gap:6px;align-items:center;padding:10px 10px 4px}
+.me{display:flex;align-items:center;gap:6px;min-width:0}
+.me .ava{width:34px;height:34px;border-radius:50%;border:2px solid var(--c);display:flex;align-items:center;justify-content:center;font-size:18px;background:#0a1330;flex:none}
+.me b{font-size:11px;display:block;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.me i{font-style:normal;font-size:9px;color:var(--g)}
+.cur{flex:1;text-align:center;padding:5px 4px;border-radius:var(--rad,10px);background:var(--card);border:1px solid var(--line)}
+.cur b{display:block;font:900 12px Orbitron,sans-serif;color:var(--c)}.cur span{font-size:8px;opacity:.55}
+.cur.di b{color:var(--p)}.cur.vnr b{color:var(--g)}
+.gear{background:none;border:none;font-size:22px;color:var(--c)}
+.zone{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;min-height:0}
+.stat{font-size:11px;color:#9fd8e6;margin-top:16px;text-align:center;line-height:1.6}
+.stat b{color:var(--g)}
+.ring{position:absolute;width:min(66vw,290px,34vh);height:min(66vw,290px,34vh);border-radius:50%;border:3px var(--rs,dashed) rgba(var(--rgb),.35);animation:spin 14s linear infinite;margin-top:-30px}
+.ring.r2{width:min(76vw,330px,39vh);height:min(76vw,330px,39vh);border-color:rgba(255,61,240,.22);animation-direction:reverse;animation-duration:22s}
+@keyframes spin{to{transform:rotate(360deg)}}
+#tap{flex:none;width:min(54vw,230px,28vh);height:min(54vw,230px,28vh);border-radius:50%;border:var(--bw,4px) solid var(--c);color:#fff;font:900 min(11vw,38px) Orbitron,sans-serif;position:relative;z-index:2;
+background:radial-gradient(circle at 32% 28%,var(--t1,#6af3ff),var(--t2,#0a6fd1) 55%,var(--t3,#001a4d));box-shadow:0 0 40px rgba(var(--rgb),.5),inset 0 -12px 24px rgba(0,0,0,.5);animation:pulse 2.6s ease-in-out infinite;transition:transform .08s}
+#tap:active{transform:scale(.91);box-shadow:0 0 70px rgba(var(--rgb),.9),inset 0 6px 22px rgba(0,0,0,.8)}
+@keyframes pulse{50%{box-shadow:0 0 70px rgba(var(--rgb),.8),inset 0 -12px 24px rgba(0,0,0,.5)}}
+.fl{position:fixed;pointer-events:none;z-index:60;font:900 18px Orbitron,sans-serif;color:var(--c);text-shadow:0 0 10px var(--c);animation:up .85s forwards}
+.fl.crit{color:var(--g);font-size:26px;text-shadow:0 0 14px var(--g)}
+@keyframes up{to{opacity:0;transform:translateY(-80px) scale(1.4)}}
+/* магазин */
+.shop{height:46vh;display:flex;flex-direction:column;padding:8px;background:rgba(5,9,20,.92);border-top:1px solid var(--line);border-radius:20px 20px 0 0}
+.tabs{display:flex;gap:4px;margin-bottom:8px;overflow-x:auto;scrollbar-width:none}
+.tab{flex:none;padding:8px 10px;border-radius:var(--rad,10px);border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.03);color:#8a96b5;font-size:10px;position:relative}
+.tab.on{background:rgba(var(--rgb),.14);border-color:var(--c);color:var(--c)}
+.tab.dot::after{content:"";position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:var(--p);box-shadow:0 0 8px var(--p)}
+.list{flex:1;overflow-y:auto}
+.it{display:flex;align-items:center;gap:9px;padding:8px;margin-bottom:6px;border-radius:var(--rad,12px);background:var(--card);border:1px solid var(--line)}
+.it .ic{width:38px;height:38px;border-radius:9px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:19px;flex:none;background:rgba(var(--rgb),.06)}
+.it .tx{flex:1;min-width:0}.it .tx b{font-size:12px;display:block}.it .tx span{font-size:9px;color:#8a96b5}
+.it .tx em{font-style:normal;color:var(--c);font-size:10px}
+.it button{min-width:66px;padding:7px 6px;border-radius:var(--rad,8px);border:1px solid var(--c);background:rgba(var(--rgb),.1);color:var(--c);font-size:10px}
+.it button:disabled{border-color:#333;color:#555;background:none}.it button.ok{border-color:var(--g);color:var(--g);background:rgba(255,210,74,.12)}
+.bar{height:5px;border-radius:3px;background:#1a2547;margin-top:5px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--c),var(--p));transition:width .3s}
+.rank{font:900 14px Orbitron,sans-serif;width:26px;text-align:center;color:var(--c)}
+/* окна */
+.mbg{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px)}
+.mod{width:100%;max-width:360px;max-height:84vh;overflow-y:auto;padding:18px;border-radius:20px;background:#0a1430;border:1px solid var(--c);box-shadow:0 0 50px rgba(var(--rgb),.25)}
+.mod h3{font:900 16px Orbitron,sans-serif;color:var(--c);text-align:center;margin-bottom:12px}
+.days{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
+.day{padding:8px 2px;border-radius:10px;border:1px solid var(--line);text-align:center;font-size:9px;background:var(--card)}
+.day big{display:block;font-size:18px;margin:2px 0}
+.day.done{opacity:.4}.day.now{border-color:var(--g);box-shadow:0 0 14px rgba(255,210,74,.5)}.day.last{grid-column:span 1}
+.row{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:11px}
+.row .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row small{display:block;color:#8a96b5;font-size:9px}
+.row button{padding:6px 8px;border-radius:7px;border:1px solid var(--c);background:none;color:var(--c);font-size:9px}
+.row button.red{border-color:#ff4d4d;color:#ff4d4d}
+.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 14px);transform:translateX(-50%);z-index:300;padding:10px 16px;border-radius:12px;background:#0a1430;border:1px solid var(--g);color:var(--g);font-size:12px;animation:tin .3s}
+@keyframes tin{from{opacity:0;transform:translate(-50%,-14px)}}
+:root[data-bg="1"]{--glow:#7a1d6b;--bg:#12051a}
+:root[data-bg="2"]{--glow:#0e6b70;--bg:#041418}
+:root[data-bg="3"]{--glow:#0f6b2c;--bg:#03140a}
+:root[data-bg="4"]{--glow:#8a2a0a;--bg:#180703}
+.lb{font-size:11px;color:#8a96b5;margin:4px 0 6px;text-align:left}
+.code{font:900 19px Orbitron,sans-serif;color:var(--g);letter-spacing:1px;padding:14px;border:1px dashed var(--g);border-radius:12px;margin:12px 0;user-select:all;word-break:break-all}
+ .i{width:1.25em;height:1.25em;vertical-align:-.25em}
+.gear svg{width:26px;height:26px}
+.ava img,.ic img,.av img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
+.it .ic svg{width:22px;height:22px}.row .ic{width:30px;height:30px;flex:none}
+.rank.r1{color:#ffd24a}.rank.r2{color:#cfd8e6}.rank.r3{color:#e0894a}
+.row.adm{flex-wrap:wrap}.row.adm .n{flex:1 1 60%}.row .bt{display:flex;gap:6px;width:100%}.row .bt button{flex:1;padding:8px 4px;font-size:10px}
+.drone{position:fixed;left:-60px;width:56px;height:56px;border-radius:50%;border:2px solid var(--g);display:flex;align-items:center;justify-content:center;background:radial-gradient(circle,#fff3b0,#ffb800);color:#5a3b00;z-index:55;box-shadow:0 0 26px var(--g);animation:fly 9s linear forwards}
+.drone svg{width:60%;height:60%}@keyframes fly{to{left:105vw}}
+.it button.ban{border-color:#ff4d4d;color:#ff4d4d;background:rgba(255,77,77,.1);min-width:48px}
+.avs{max-height:210px;overflow-y:auto;padding:4px}.it{cursor:pointer}
+.abadge,.it .tx b .abadge{display:inline-block;background:linear-gradient(90deg,#ffd24a,#ff9d00);color:#4a2c00;font:900 8px Orbitron,sans-serif;padding:2px 6px;border-radius:7px;margin-left:5px;vertical-align:middle;letter-spacing:.5px}
+.it.isadm{border-color:var(--g);box-shadow:0 0 12px rgba(255,210,74,.25)}.it.isadm .ic{border-color:var(--g)}
+.evbar{margin:2px 10px;padding:5px 8px;border-radius:9px;text-align:center;font:900 10px Orbitron,sans-serif;background:linear-gradient(90deg,var(--g),#ff3df0);color:#2a1500}
+.it button,.row button,.tab,.btn{flex-shrink:0;white-space:nowrap}.row .n small{white-space:normal}
+body.abuse::before{animation:tw 7s ease-in-out infinite alternate,hue 3s linear infinite}
+@keyframes hue{to{filter:hue-rotate(360deg)}}
+body.abuse #tap{border-color:var(--g);animation:pulse 1s ease-in-out infinite,hue 2.5s linear infinite}
+body.abuse .evbar{animation:flash .5s infinite alternate}@keyframes flash{to{filter:brightness(1.6) saturate(1.6)}}
+body.abuse .fl{font-size:26px;color:#ffe066;text-shadow:0 0 16px #ff3df0}
+.coin{position:fixed;top:-20px;width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff3b0,#ffb800);box-shadow:0 0 8px #ffb800;z-index:40;pointer-events:none;animation:fall 2.2s linear forwards}
+@keyframes fall{to{transform:translateY(110vh)}}
+#splash{position:fixed;top:0;left:0;right:0;bottom:0;z-index:600;background:#050914;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#9fd8e6;font-size:13px;text-align:center;padding:20px}
+.spin{width:46px;height:46px;border-radius:50%;border:4px solid rgba(0,229,255,.2);border-top-color:#00e5ff;animation:spin 1s linear infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+
+<div id="splash"><div class="spin"></div><div id="splashT">Загрузка…</div><button id="splashB" class="btn" style="display:none;width:auto;padding:10px 24px" onclick="location.reload()">ПОВТОРИТЬ</button></div>
+<div id="dbg" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:700;background:#400;color:#fff;font:10px sans-serif;padding:4px 6px"></div>
+<div id="banned" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:500;background:#050914;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:30px">
+  <svg viewBox="0 0 24 24" width="72" height="72" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg><h2 style="color:#ff4d4d;font:900 24px Orbitron,sans-serif;margin:14px 0">ТЫ ЗАБАНЕН</h2><div id="banWhy" style="color:#9fb0d0;font-size:13px;line-height:1.6"></div>
+</div>
+<div id="auth">
+  <div class="box" id="s1">
+    <h2>БЕРМУДЫ</h2>
+    <div class="err" id="aErr"></div>
+    <input class="inp" id="aCode" placeholder="Код игрока: BT-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+    <button class="btn" id="bLogin">ВОЙТИ ПО КОДУ</button>
+    <button class="btn gold" id="bNew">СОЗДАТЬ АККАУНТ</button>
+    <button class="btn dim" id="bGuest">ИГРАТЬ ГОСТЕМ (5 МИН)</button>
+    <span class="link" id="aMailLink">Вход по почте (старые аккаунты)</span>
+    <div id="mailBox" style="display:none;margin-top:10px">
+      <input class="inp" id="aEm" type="email" placeholder="Email"><input class="inp" id="aPw" type="password" placeholder="Пароль">
+      <button class="btn" id="bMail">ВОЙТИ</button></div>
+  </div>
+  <div class="box" id="s2" style="display:none">
+    <h2>ПРОФИЛЬ</h2>
+    <input class="inp" id="rNick" maxlength="15" placeholder="Никнейм (до 15 символов)">
+    <div style="font-size:12px;color:var(--c);text-align:left">Выбери аватарку:</div>
+    <div class="avs" id="avs"></div>
+    <button class="btn gold" id="bFin">ПОЛУЧИТЬ КОД</button>
+    <span class="link" id="bBack">Назад</span>
+  </div>
+  <div class="box" id="s3" style="display:none">
+    <h2>ТВОЙ КОД</h2>
+    <div class="code" id="myCode"></div>
+    <div style="font-size:11px;color:#ff8a8a;margin-bottom:12px;line-height:1.5">Сохрани его! Это твой пароль. Потеряешь код — аккаунт не вернуть. Позже его можно посмотреть в настройках.</div>
+    <button class="btn" id="bCopy">СКОПИРОВАТЬ</button>
+    <button class="btn gold" id="bPlay">Я СОХРАНИЛ, ИГРАТЬ</button>
+  </div>
+</div>
+
+<div id="app">
+  <div class="top">
+    <div class="me"><div class="ava" id="mAva"></div><div><b id="mNick"></b><i id="mLvl"></i></div></div>
+    <div class="cur"><b id="duV">0</b><span>ДУЛЕРЫ</span></div>
+    <div class="cur di"><b id="diV">0</b><span>ДИНИСЫ</span></div>
+    <div class="cur vnr"><b id="vnV">0</b><span>ВИНЕРЫ</span></div>
+    <button class="gear" id="gear"></button>
+  </div>
+  <div id="evBar" class="evbar" style="display:none"></div>
+  <div class="zone">
+    <div class="ring"></div><div class="ring r2"></div>
+    <button id="tap">ТАП</button>
+    <div class="stat" id="stat"></div><div class="stat" id="cloud" style="margin-top:2px;font-size:9px"></div>
+  </div>
+  <div class="shop">
+    <div class="tabs" id="tabs">
+      <button class="tab on" data-t="click">КЛИК</button>
+      <button class="tab" data-t="crit">УДАЧА</button>
+      <button class="tab" data-t="mega">МЕГА</button>
+      <button class="tab" data-t="auto">АВТО</button>
+      <button class="tab" data-t="souv">СУВЕНИРЫ</button>
+      <button class="tab" data-t="skins">СКИНЫ</button>
+      <button class="tab" data-t="quests" id="tQ">ЗАДАНИЯ</button>
+      <button class="tab" data-t="trophy" id="tT">ТРОФЕИ</button>
+      <button class="tab" data-t="top">ТОП</button>
+    </div>
+    <div class="list" id="list"></div>
+  </div>
+</div>
+
+<script>addEventListener('load',function(){var l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/css2?family=Russo+One&family=Orbitron:wght@500;900&display=swap';document.head.appendChild(l);});</script>
+<script>(async function(){'use strict';
+if(document.readyState!=='complete')await new Promise(function(r){addEventListener('load',r);});
+const {initializeApp}=await import("https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js");
+const {getAuth,initializeAuth,browserLocalPersistence,inMemoryPersistence,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut}=await import("https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js");
+const {getFirestore,collection,addDoc,query,where,orderBy,limit,getDocs,doc,setDoc,getDoc,updateDoc,deleteDoc,onSnapshot,getCountFromServer,writeBatch}=await import("https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js");
+
+const fb=initializeApp({apiKey:"AIzaSyCHWPs1EKMAeHBW1CCJ9DhGgsQXWsgKAfM",authDomain:"gygaeroe.firebaseapp.com",projectId:"gygaeroe",storageBucket:"gygaeroe.firebasestorage.app",messagingSenderId:"699633939853",appId:"1:699633939853:web:0571545ef0f6c8c76b79c4"});
+let auth;try{auth=initializeAuth(fb,{persistence:[browserLocalPersistence,inMemoryPersistence]});}catch(e){auth=getAuth(fb);}
+const db=getFirestore(fb);
+window.__ready=true;
+
+const $=id=>document.getElementById(id);
+function hideSplash(){const e=$('splash');if(e)e.style.display='none';}
+function dbg(t){const d=$('dbg');if(!d)return;d.style.display='block';d.textContent=String(t).slice(0,160);clearTimeout(dbg.t);dbg.t=setTimeout(()=>{d.style.display='none';},7000);}
+window.addEventListener('error',e=>dbg('Ошибка: '+e.message));
+window.addEventListener('unhandledrejection',e=>dbg('Ошибка: '+((e.reason&&(e.reason.code||e.reason.message))||e.reason)));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>n>=1e12?(n/1e12).toFixed(1)+'T':n>=1e9?(n/1e9).toFixed(1)+'B':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':Math.floor(n);
+const dk=(d=new Date())=>d.toLocaleDateString('sv');
+const AV={globe:'bottts/svg?seed=Globe',skull:'pixel-art/svg?seed=Skull',alien:'adventurer/svg?seed=Alien',diamond:'lorelei/svg?seed=Diamond',crown:'avataaars/svg?seed=Crown',eye:'big-ears/svg?seed=Eye',robot:'bottts-neutral/svg?seed=Robot',mask:'micah/svg?seed=Mask',flame:'fun-emoji/svg?seed=Flame',star:'thumbs/svg?seed=Star',x1:'bottts/svg?seed=Alpha',x2:'bottts/svg?seed=Bravo',x3:'pixel-art/svg?seed=Cosmo',x4:'pixel-art/svg?seed=Delta',x5:'adventurer/svg?seed=Echo',x6:'adventurer/svg?seed=Fox',x7:'lorelei/svg?seed=Gale',x8:'lorelei/svg?seed=Halo',x9:'avataaars/svg?seed=Iris',x10:'avataaars/svg?seed=Jett',x11:'big-ears/svg?seed=Koda',x12:'micah/svg?seed=Luna',x13:'micah/svg?seed=Milo',x14:'fun-emoji/svg?seed=Nova',x15:'fun-emoji/svg?seed=Orion',x16:'thumbs/svg?seed=Pixel',x17:'thumbs/svg?seed=Quark',x18:'bottts-neutral/svg?seed=Rex',x19:'notionists/svg?seed=Sage',x20:'personas/svg?seed=Tango'};
+const ADMIN_AV='data:image/png;base64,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';
+const av=(k,adm)=>adm?'<img src="'+ADMIN_AV+'" alt="" style="object-fit:contain;background:#f4f4f4">':'<img src="https://api.dicebear.com/7.x/'+(AV[k]||AV.globe)+'&backgroundColor=0a1330" alt="" onerror="this.style.display=\'none\'">';
+const IC={gear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+ptr:'<path d="M5 3l14 7-6 2-2 6z"/>',target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+bolt:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',gift:'<rect x="3" y="9" width="18" height="12" rx="1"/><path d="M12 9v12M3 13h18M12 9c-3 0-5-1-5-3s3-3 5 0c2-3 5-3 5 0s-2 3-5 3"/>',
+list:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',gem:'<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20"/>',
+trophy:'<path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H3c0 4 2 5 4 5M17 6h4c0 4-2 5-4 5M12 14v4M8 21h8M10 18h4"/>',
+coin:'<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 10c0-2 6-2 6 0s-6 2-6 4 6 2 6 0"/>',send:'<path d="M3 11l18-8-8 18-2-8z"/>',
+cpu:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+star:'<path d="M12 3l2.8 6 6.2.7-4.6 4.3 1.3 6.2L12 17l-5.7 3.2 1.3-6.2L3 9.7 9.2 9z"/>'};
+IC.crown='<path d="M3 18l-1-11 5 4 5-7 5 7 5-4-1 11z"/>';
+const ABADGE='<span class="abadge">'+'<svg class="i" viewBox="0 0 24 24" fill="currentColor"><path d="M3 18l-1-11 5 4 5-7 5 7 5-4-1 11z"/></svg> АДМИН</span>';
+const I=n=>'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+IC[n]+'</svg>';
+/* ---------- музыка и звуки ---------- */
+// Свои треки: добавь {n:'Название',url:'https://.../файл.mp3'}
+const TRACKS=[{n:'Я пират',url:'https://files.catbox.moe/d9ah24.mp3'},
+{n:'Космос',notes:[220,261.6,329.6,392,329.6,261.6],bpm:80,type:'sine'},
+{n:'Неон',notes:[110,110,164.8,146.8,110,164.8,196,164.8],bpm:128,type:'sawtooth'},
+{n:'Океан',notes:[196,246.9,293.7,392,293.7,246.9],bpm:70,type:'sine'},
+{n:'Ночь',notes:[164.8,196,246.9,196,164.8,146.8],bpm:60,type:'triangle'},
+{n:'Погоня',notes:[220,220,261.6,293.7,329.6,293.7,261.6,220],bpm:150,type:'square'},
+{n:'Тайна',notes:[233.1,277.2,349.2,311.1,233.1,207.7],bpm:76,type:'sawtooth'}];
+const bgm=new Audio();bgm.loop=true;bgm.preload='auto';bgm.onerror=()=>{playing=false;bgm.failed=true;toast('Песня не загрузилась. Проверь ссылку в списке TRACKS');};let seq=null,playing=false,AC=null;
+function ac(){if(!AC){try{AC=new(window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(AC&&AC.state==='suspended')AC.resume();return AC;}
+function tone(f,d,type='sine',v=.12,to=0,at=0,music=false){if(!music&&S.sfxOff)return;const a=ac();if(!a)return;
+const o=a.createOscillator(),g=a.createGain(),t=a.currentTime+at;o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);
+g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+d);}
+const SND={tap:()=>tone(520,.07,'triangle',.08,260),crit:()=>{tone(700,.12,'square',.06,1400);tone(1400,.18,'sine',.08,0,.06);},
+buy:()=>{schedule();tone(523,.1,'sine',.1);tone(784,.15,'sine',.1,0,.08);},claim:()=>{schedule();[523,659,784,1047].forEach((f,i)=>tone(f,.18,'triangle',.1,0,i*.09));}};
+function stopMusic(){bgm.pause();if(seq){clearInterval(seq);seq=null;}playing=false;}
+function playMusic(){stopMusic();if(S.musOff)return;const t=TRACKS[S.track||0]||TRACKS[0],vol=S.vol??.5;playing=true;
+if(t.url){bgm.src=t.url;bgm.volume=vol;bgm.play().catch(()=>{playing=false;});return;}
+if(!ac())return;let i=0;const step=60/t.bpm/2;
+seq=setInterval(()=>{const f=t.notes[i%t.notes.length],v=(S.vol??.5)*(t.type==='sawtooth'||t.type==='square'?.045:.12);
+tone(f,step*1.8,t.type,v,0,0,true);if(i%4===0)tone(f/2,step*3,'sine',v,0,0,true);i++;},step*1000);}
+
+let S={du:0,di:0,vnr:0,clicks:0,total:0,crits:0,levels:{},lastDaily:'',streak:0,q:{d:'',p:{},c:{}},resetToken:0,nick:'Игрок',avatar:'globe'};
+let ints=[],acLock=false,lastT=0;
+let EV=null;const evMult=()=>EV&&EV.until>Date.now()?EV.mult:1;
+function evTick(){document.body.classList.toggle('abuse',evMult()>1&&!!EV&&EV.kind==='abuse');const b=$('evBar');if(!b)return;if(evMult()>1){b.style.display='block';b.textContent=EV.name+' x'+EV.mult+' | осталось '+Math.ceil((EV.until-Date.now())/60000)+' мин';}else b.style.display='none';}
+let topC={};let me=null,guest=false,isAdmin=false,KEY='',tab='click',items=[],rid=0,dirty=true,CP=1,AUTO=0,combo=0,lastTap=0,rt=0,CC=.05,regMail='',regPass='',selAv='globe';
+
+/* ---------- данные: улучшения ---------- */
+const ROM=['','II','III','IV','V'];
+const NB={click:['Импульс','Кинетика','Плазма','Шок','Вихрь','Пламя','Кристалл','Цунами','Метеор','Квазар'],
+crit:['Рандом','Радар','Фортуна','Око','Интуиция','Джекпот','Комета','Судьба','Звездопад','Прицел'],
+mega:['Дроид','Нейросеть','Реактор','Артефакт','Титан','Омега','Матрица','Червоточина','Сингулярность','Абсолют']};
+const ICON={click:I('ptr'),crit:I('target'),mega:I('bolt'),souv:I('gift'),auto:I('cpu')};
+const UPS=[];
+for(let i=0;i<50;i++){const n=ROM[Math.floor(i/10)],w=t=>NB[t][i%10]+(n?' '+n:'');
+UPS.push({id:'c'+(i+1),tab:'click',name:w('click'),desc:'+'+(i+1)*5+' к силе клика',base:15*1.5**i,mult:1.5,cur:'du',eff:'power',val:(i+1)*5});
+UPS.push({id:'u'+(i+1),tab:'crit',name:w('crit'),desc:'+'+(.2+i*.04).toFixed(2)+'% к шансу крита',base:50*1.8**i,mult:1.8,cur:'du',eff:'crit',val:(.2+i*.04)/100});
+UPS.push({id:'m'+(i+1),tab:'mega',name:w('mega'),desc:'×'+(1.1+i*.006).toFixed(3)+' к силе клика',base:10*1.7**i,mult:1.8,cur:'di',eff:'mult',val:1.1+i*.006});}
+const SN=['Осколок Бермуд','Старый компас','Ржавый якорь','Карта пирата','Ракушка','Янтарь','Монета XVIII века','Пиратская шляпа','Бутылка с запиской','Амулет удачи','Жемчужина','Хрустальный череп','Жезл Посейдона','Лунный камень','Слеза русалки','Чешуя дракона','Песочные часы','Волшебная лампа','Кольцо всевластия','Философский камень'];
+for(let i=0;i<100;i++){const last=i===99;UPS.push({id:'s'+(i+1),tab:'souv',once:true,name:last?'Бермудский золотой глобус лично от Миши':SN[i%20]+(i>=20?' '+ROM[Math.floor(i/20)]:''),
+desc:last?'Легенда: ×2 к силе клика':'×'+(1.01+i*.0004).toFixed(3)+' к силе клика',base:last?5000:Math.ceil(2*1.07**i),mult:1,cur:'vnr',eff:'mult',val:last?2:1.01+i*.0004});}
+
+const SKD=[
+['gold','Золото',3,'#ffd24a','255,210,74','#6b4a00','#140d02',['#fff0a0','#d99a00','#4a3000'],'50%','12px','solid',6],
+['ruby','Рубин',5,'#ff4d6d','255,77,109','#7a1230','#16050a',['#ff9db0','#c4153b','#4a0616'],'50% 12% 50% 12%','4px','dashed',4],
+['emerald','Изумруд',5,'#2dff9a','45,255,154','#0b6b44','#03130c',['#9dffd0','#0b9e5f','#03402a'],'26%','16px','dotted',4],
+['amethyst','Аметист',8,'#c084ff','192,132,255','#4b1d8a','#0d0618',['#e6ccff','#7a2fd1','#2a0b55'],'50% 50% 8% 50%','20px','double',5],
+['ice','Лёд',8,'#9de7ff','157,231,255','#1d5a7a','#04121a',['#eaffff','#4fb4e0','#0b3e5a'],'14%','2px','solid',3],
+['sunset','Закат',10,'#ff7a59','255,122,89','#7a2a3a','#140610',['#ffd0a8','#ff5f6d','#4a1230'],'40% 60% 60% 40% / 50% 40% 60% 50%','18px','dotted',4],
+['lava','Лава',12,'#ff8a2b','255,138,43','#8a2a0a','#180703',['#ffd199','#e2570a','#4d1500'],'50% 50% 50% 50% / 60% 60% 40% 40%','10px','dashed',5],
+['toxic','Токсик',12,'#b6ff00','182,255,0','#3a6b00','#0a1202',['#eaff9d','#6fb800','#1f3d00'],'10%','2px','dashed',5],
+['ocean','Океан',12,'#29b6f6','41,182,246','#0b4a7a','#020f1a',['#c8f0ff','#1976d2','#0a2a52'],'50% 50% 50% 8%','22px','solid',4],
+['pirate','Пират',15,'#d8b36a','216,179,106','#3d2a12','#0e0904',['#f3dcae','#8a5a22','#2c1a08'],'22%','6px','dotted',6],
+['sakura','Сакура',15,'#ff9ecb','255,158,203','#7a2a5a','#14060f',['#ffe3f1','#e0559a','#4a1236'],'50% 8% 50% 8%','26px','dotted',3],
+['matrix','Матрица',15,'#00ff41','0,255,65','#004d12','#010a03',['#aaffb8','#00a82a','#003a0e'],'4%','0px','dashed',2],
+['steel','Сталь',18,'#b0bec5','176,190,197','#37474f','#0a0d0f',['#eceff1','#607d8b','#1c262b'],'18%','4px','solid',8],
+['galaxy','Галактика',20,'#ff3df0','255,61,240','#5a1a8a','#0a0420',['#ffd0fb','#8a2be2','#240a55'],'50%','24px','dashed',3],
+['candy','Конфета',20,'#ff6ec7','255,110,199','#5a2a8a','#12061c',['#fff0fa','#ff4fb0','#6a1a78'],'50% 50% 50% 50% / 40% 40% 60% 60%','30px','dotted',5],
+['void','Бездна',25,'#7c4dff','124,77,255','#1a0a4a','#030208',['#d0c2ff','#4a2bd1','#0a0630'],'50%','0px','double',3],
+['dragon','Дракон',30,'#ff3b30','255,59,48','#6a0a0a','#120303',['#ffc2bd','#d11a12','#3d0402'],'50% 12% 50% 12%','8px','dashed',6],
+['royal','Император',40,'#ffe9a8','255,233,168','#7a1d6b','#0b0412',['#fff7d6','#c9a227','#3d2a00'],'12%','0px','double',7],
+['omega','Омега',60,'#ffffff','255,255,255','#2a2a5a','#04040c',['#ffffff','#8a8aff','#1a1a5a'],'30%','14px','double',8]];
+const SK=[{id:'neon',n:'Неон',p:0}].concat(SKD.map(a=>({id:a[0],n:a[1],p:a[2],c:a[3],rgb:a[4],glow:a[5],bg:a[6],t:a[7],tr:a[8],rad:a[9],rs:a[10],bw:a[11]})));
+function applySkin(){const r=document.documentElement.style,k=SK.find(x=>x.id===S.skin);
+['--c','--rgb','--glow','--bg','--t1','--t2','--t3','--tr','--rad','--rs','--bw'].forEach(n=>r.removeProperty(n));
+if(!k||!k.c)return;r.setProperty('--c',k.c);r.setProperty('--rgb',k.rgb);r.setProperty('--glow',k.glow);r.setProperty('--bg',k.bg);k.t.forEach((v,i)=>r.setProperty('--t'+(i+1),v));
+r.setProperty('--rad',Math.max(10,parseInt(k.rad)||10)+'px');r.setProperty('--rs',k.rs);r.setProperty('--bw',k.bw+'px');}
+function buildSkins(L){SK.forEach(k=>{const own=k.p===0||(S.skins||{})[k.id],on=(S.skin||'neon')===k.id,d=document.createElement('div'),col=k.c||'#00e5ff',t=k.t||['#6af3ff','#0a6fd1','#001a4d'];d.className='it';
+d.innerHTML='<div class="ic" style="background:radial-gradient(circle at 32% 28%,'+t[0]+','+t[1]+' 55%,'+t[2]+');border-color:'+col+';border-radius:50%"></div><div class="tx"><b>'+k.n+'</b><span>'+(own?'Куплен':'Цена: '+k.p+' винеров')+'</span></div><button></button>';
+const b=d.querySelector('button');b.textContent=on?'НАДЕТО':own?'НАДЕТЬ':k.p+' вин';b.className=own?'ok':'';b.disabled=on||(!own&&S.vnr<k.p);
+b.onclick=()=>{if(!own){if(S.vnr<k.p)return;S.vnr-=k.p;S.skins=S.skins||{};S.skins[k.id]=1;SND.buy();}S.skin=k.id;applySkin();render();save();schedule();buildShop();};L.appendChild(d);});}
+const REASONS=['Читерство','Накрутка рейтинга','Использование багов','Оскорбительный ник','Оскорбление игроков','Спам','Мат в нике','Реклама','Мошенничество','Обман администрации','Мультиаккаунт','Передача аккаунта','Продажа аккаунта','Взлом аккаунтов','Попытка взлома игры','Эксплойты','Автокликер','Боты','Запрещённый контент','Угрозы','Травля игроков','Дискриминация','Выдача себя за админа','Клевета на админов','Нарушение правил достижений','Фейковые достижения','Злоупотребление промокодами','Обход бана','Многократные нарушения','Другое нарушение правил'];
+const TR=[['clicks','Кликов',[[100,{di:5}],[1000,{di:15}],[10000,{vnr:2}],[100000,{vnr:10}]],()=>S.clicks],
+['crits','Критов',[[50,{di:5}],[500,{di:20}],[5000,{vnr:3}]],()=>S.crits],
+['total','Заработано дулеров',[[1e4,{di:10}],[1e6,{vnr:3}],[1e9,{vnr:10}]],()=>S.total],
+['streak','Дней подряд за наградой',[[3,{di:10}],[7,{vnr:2}],[30,{vnr:10}]],()=>S.streak],
+['souv','Сувениров собрано',[[5,{di:10}],[25,{vnr:3}],[100,{vnr:20}]],()=>UPS.filter(u=>u.tab==='souv'&&lv(u.id)).length],
+['upg','Улучшений куплено',[[25,{di:10}],[100,{vnr:3}],[300,{vnr:8}]],()=>UPS.reduce((a,u)=>a+(u.tab==='souv'?0:lv(u.id)),0)]];
+const nextTr=ti=>ti.find(x=>!(S.tr||{})[x.k]);
+const AN=['Мини-дрон', 'Буй-сборщик', 'Сканер дна', 'Подводный бур', 'Радар', 'Генератор', 'Телепортатор', 'Реактор', 'Портал', 'Бермудский кристалл'];
+for(let i=0;i<20;i++)UPS.push({id:'a'+(i+1),tab:'auto',name:AN[i%10]+(i>=10?' II':''),desc:'+'+(i+1)*2+' дулеров в секунду',base:100*1.6**i,mult:1.35,cur:'du',eff:'auto',val:(i+1)*2});
+/* ---------- ежедневные награды и задания ---------- */
+const REW=[{du:20,t:'Дулеры'},{du:50,t:'Дулеры'},{di:10,t:'Динисы'},{du:150,t:'Дулеры'},{di:25,t:'Динисы'},{du:400,t:'Дулеры'},{vnr:3,di:40,t:'ДЖЕКПОТ'}];
+const QP=[{s:'clicks',n:150,r:{di:8}},{s:'crits',n:10,r:{di:10}},{s:'earn',n:2000,r:{di:10}},{s:'buys',n:3,r:{di:12}},
+{s:'clicks',n:500,r:{vnr:1}},{s:'crits',n:30,r:{vnr:1}},{s:'earn',n:20000,r:{vnr:1}},{s:'buys',n:6,r:{vnr:2}}];
+const QT={clicks:'Сделай {n} кликов',crits:'Получи {n} критов',earn:'Заработай {n} дулеров',buys:'Купи {n} улучшений'};
+function dailyQuests(){const d=Math.floor(Date.now()/864e5);return[d%8,(d+3)%8,(d+5)%8].map(i=>({id:dk()+'_'+i,...QP[i]}))}
+const rewTxt=r=>[r.du&&fmt(r.du)+' дулеров',r.di&&r.di+' динисов',r.vnr&&r.vnr+' винеров'].filter(Boolean).join(' + ');
+function give(r){S.du+=r.du||0;S.di+=r.di||0;S.vnr+=r.vnr||0;}
+function checkDay(){if(S.q.d!==dk())S.q={d:dk(),p:{},c:{}};}
+function track(s,n=1){checkDay();S.q.p[s]=(S.q.p[s]||0)+n;}
+function toast(t){const e=document.createElement('div');e.className='toast';e.textContent=t;document.body.appendChild(e);setTimeout(()=>e.remove(),2200);}
+
+/* ---------- расчёт ---------- */
+const lv=id=>S.levels[id]||0;
+const price=u=>Math.floor(u.base*u.mult**lv(u.id));
+const have=u=>S[u.cur];
+function recalc(){let p=1,c=.05,m=1,au=0;UPS.forEach(u=>{const l=lv(u.id);if(!l)return;
+if(u.eff==='power')p+=u.val*l;else if(u.eff==='crit')c+=u.val*l;else if(u.eff==='auto')au+=u.val*l;else m*=u.val**l;});
+AUTO=Math.floor(au*Math.max(1,m));CP=Math.max(1,Math.floor(p*m));CC=Math.min(1,c);}
+const level=()=>Math.floor(Math.sqrt(S.total/100))+1;
+
+/* ---------- модалки ---------- */
+function modal(html){const b=document.createElement('div');b.className='mbg';b.innerHTML='<div class="mod">'+html+'</div>';
+b.addEventListener('click',e=>{if(e.target===b)b.remove();});document.body.appendChild(b);return b;}
+
+/* ---------- вход по коду ---------- */
+const showErr=t=>{$('aErr').textContent=t;};
+const lsGet=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
+const lsDel=k=>{try{localStorage.removeItem(k);}catch(e){}};
+const genCode=()=>{const a='ABCDEFGHJKMNPQRSTUVWXYZ23456789',r=crypto.getRandomValues(new Uint8Array(12));let c='BT';for(let i=0;i<12;i++){if(i%4===0)c+='-';c+=a[r[i]%a.length];}return c;};
+const normCode=t=>{t=t.toUpperCase().replace(/[^A-Z0-9]/g,'');if(t.length===14&&t.startsWith('BT'))t=t.slice(2);return t.length===12?'BT-'+t.slice(0,4)+'-'+t.slice(4,8)+'-'+t.slice(8):'';};
+const codeMail=c=>c.replace(/-/g,'').toLowerCase()+'@bermuda.game';
+const DEV=lsGet('bt_dev')||(()=>{const d='D'+genCode().replace(/-/g,'');lsSet('bt_dev',d);return d;})();
+function kick(why){me=null;guest=true;stopMusic();lsDel('bt_code');try{signOut(auth);}catch(e){}
+document.querySelectorAll('.mbg').forEach(x=>x.remove());$('app').style.display='none';$('auth').style.display='none';
+$('banWhy').textContent='Доступ к игре закрыт.'+(why&&why!==1?' Причина: '+why:'');$('banned').style.display='flex';}
+async function devBanned(){try{const x=await getDoc(doc(db,'devbans',DEV));if(x.exists()){kick(x.data().reason);return true;}}catch(e){}return false;}
+async function enter(uid){const bn=await getDoc(doc(db,'bans',uid));if(bn.exists()){await signOut(auth);throw{banned:1,reason:bn.data().reason};}
+const s=await getDoc(doc(db,'users',uid));
+if(s.exists()){const d=s.data();if(d.banned){await signOut(auth);throw{banned:1};}isAdmin=d.isAdmin===true;updateDoc(doc(db,'users',uid),{dev:DEV}).catch(()=>{});start(uid,d.nick,d.avatar,false,d.save);}else start(uid,'Игрок','globe');}
+async function loginCode(raw,auto){const c=normCode(raw);if(!c)return showErr('Код выглядит так: BT-XXXX-XXXX-XXXX');if(await devBanned())return;
+try{const u=await signInWithEmailAndPassword(auth,codeMail(c),c);await enter(u.user.uid);lsSet('bt_code',c);}
+catch(e){if(e.banned){return kick(e.reason);}
+if(['auth/invalid-credential','auth/wrong-password','auth/user-not-found','auth/invalid-login-credentials'].includes(e.code)){if(auto)lsDel('bt_code');showErr('Неверный код');}
+else showErr('Ошибка: '+(e.code||e.message));}}
+function showCode(c){const m=modal('<h3>ТВОЙ КОД</h3><div class="code">'+esc(c)+'</div><button class="btn" id="cC">СКОПИРОВАТЬ</button><button class="btn dim" id="cX">ЗАКРЫТЬ</button>');
+m.querySelector('#cC').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(c).then(()=>toast('Код скопирован'),()=>toast('Скопируй вручную'));};m.querySelector('#cX').onclick=()=>m.remove();}
+$('bLogin').onclick=()=>loginCode($('aCode').value);
+$('aMailLink').onclick=()=>{$('mailBox').style.display='block';};
+$('bMail').onclick=async()=>{const m=$('aEm').value.trim(),p=$('aPw').value;if(!m||!p)return showErr('Заполни почту и пароль');
+try{const u=await signInWithEmailAndPassword(auth,m,p);await enter(u.user.uid);}catch(e){showErr(e.banned?(kick(e.reason),''):'Неверная почта или пароль');}};
+$('bNew').onclick=()=>{showErr('');$('s1').style.display='none';$('s2').style.display='block';
+const g=$('avs');g.innerHTML='';Object.keys(AV).forEach((k,i)=>{const d=document.createElement('div');d.className='av'+(i?'':' sel');d.innerHTML=av(k);
+d.onclick=()=>{g.querySelectorAll('.av').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');selAv=k;};g.appendChild(d);});selAv='globe';};
+$('bBack').onclick=()=>{$('s1').style.display='block';$('s2').style.display='none';};
+$('bFin').onclick=async()=>{const nick=$('rNick').value.trim();if(!nick)return toast('Введи никнейм');if(await devBanned())return;$('bFin').disabled=true;const c=genCode();
+try{const u=await createUserWithEmailAndPassword(auth,codeMail(c),c);await setDoc(doc(db,'users',u.user.uid),{nick,avatar:selAv,score:0,banned:false,dev:DEV});
+lsSet('bt_code',c);$('s2').style.display='none';$('s3').style.display='block';$('myCode').textContent=c;$('bPlay').onclick=()=>start(u.user.uid,nick,selAv);}
+catch(e){toast('Ошибка: '+(e.code||e.message));}$('bFin').disabled=false;};
+$('bCopy').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($('myCode').textContent).then(()=>toast('Код скопирован'),()=>toast('Выдели код и скопируй вручную'));};
+$('bGuest').onclick=async()=>{if(lsGet('bt_ac')){kick('Автокликер');return;}if(await devBanned())return;start('GUEST','Гость','globe',true);};
+
+const BGS=[['Космос','#14367a'],['Закат','#7a1d6b'],['Океан','#0e6b70'],['Матрица','#0f6b2c'],['Лава','#8a2a0a']];
+function applyBg(){document.documentElement.dataset.bg=S.bg||0;}
+function start(uid,nick,avatar,g=false,cloud=''){me=uid;guest=g;KEY='bermuda_'+uid;S.nick=nick;S.avatar=avatar;
+try{const s=localStorage.getItem(KEY);if(s)S=Object.assign(S,JSON.parse(s));}catch(e){}
+try{if(cloud){const c=JSON.parse(cloud);if((c.total||0)>(S.total||0))S=Object.assign(S,c);}}catch(e){}
+S.nick=nick;S.avatar=avatar;
+applyBg();applySkin();$('auth').style.display='none';$('app').style.display='flex';
+$('mAva').innerHTML=av(avatar,isAdmin);$('mAva').dataset.a=String(isAdmin);$('mNick').textContent=nick;
+if(g)setTimeout(()=>{alert('Время гостя вышло! Зарегистрируйся, чтобы сохранить прогресс.');location.reload();},300000);
+checkDay();recalc();offlineGain();buildShop();render();
+setInterval(()=>{if(AUTO>0){const a=AUTO*evMult();S.du+=a;S.total+=a;track('earn',a);render();}},1000);
+setInterval(()=>{save();if(dirty)refresh();},1000);
+if(!g){onSnapshot(doc(db,'events','current'),x=>{const was=evMult()>1;EV=x.exists()?x.data():null;if(!was&&evMult()>1){toast('Событие: '+EV.name+' x'+EV.mult+'!');SND.claim();}evTick();},()=>{});
+onSnapshot(query(collection(db,'gifts'),where('uid','==',uid)),q=>{q.docChanges().forEach(ch=>{if(ch.type!=='added')return;const d=ch.doc.data(),id=ch.doc.id;S.gl=S.gl||{};
+if(!S.gl[id]){S.gl[id]=1;give(d);toast('Подарок от админа: '+rewTxt(d));SND.claim();render();save();schedule();}deleteDoc(ch.doc.ref).catch(()=>{});});},()=>{});}
+if(!g){sync(true);setInterval(sync,60000);onSnapshot(doc(db,'bans',uid),x=>{if(x.exists())kick(x.data().reason);},()=>{});}else $('cloud').textContent='Гость: прогресс только на этом устройстве';
+document.addEventListener('visibilitychange',()=>{save();if(document.hidden)sync();});
+setTimeout(()=>{if(S.lastDaily!==dk())openDaily();},500);}
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem(KEY+'_t',Date.now());}catch(e){}}
+function offlineGain(){const t=+lsGet(KEY+'_t');if(!t||AUTO<=0)return;const g=Math.floor(Math.min(7200,(Date.now()-t)/1000)*AUTO*.5);if(g>0){S.du+=g;S.total+=g;setTimeout(()=>toast('Пока тебя не было: +'+fmt(g)),900);}}
+let lastJ='',tick=0,st;
+function schedule(){clearTimeout(st);st=setTimeout(sync,8000);}
+async function sync(force){if(!me||guest)return;const r=doc(db,'users',me);
+try{if(force===true||tick++%3===0){const s=await getDoc(r);
+if(s.exists()){const d=s.data();if(d.banned){kick();return;}
+isAdmin=d.isAdmin===true;if($('mAva').dataset.a!==String(isAdmin)){$('mAva').dataset.a=String(isAdmin);$('mAva').innerHTML=av(S.avatar,isAdmin);}if(d.resetToken&&d.resetToken!==S.resetToken){S.resetToken=d.resetToken;S.topBase=S.du;}}}
+const j=JSON.stringify(S);if(j!==lastJ){await updateDoc(r,{score:Math.max(0,Math.floor(S.du-(S.topBase||0))),save:j,saveAt:Date.now()});lastJ=j;}
+$('cloud').textContent='Сохранено в облаке';}
+catch(e){$('cloud').textContent='Ошибка облака: '+(e.code||e.message);}}
+
+/* ---------- тап ---------- */
+$('tap').addEventListener('pointerdown',e=>{antiCheat(e);if(!me)return;
+
+checkDay();S.clicks++;const now=Date.now();combo=now-lastTap<700?Math.min(combo+1,50):0;lastTap=now;let g=Math.floor(CP*(1+combo/50)*evMult());const crit=Math.random()<CC;if(crit){g*=5;S.crits++;track('crits');}
+(crit?SND.crit:SND.tap)();S.du+=g;S.total+=g;track('clicks');track('earn',g);
+if(S.clicks%10===0)S.di+=1;if(S.clicks%500===0)S.vnr+=1;if(document.body.classList.contains('abuse')&&Math.random()<.05)S.di+=3;
+const f=document.createElement('div');f.className='fl'+(crit?' crit':'');f.textContent='+'+fmt(g)+(combo>=10?' x'+(1+combo/50).toFixed(1):'')+(crit?' КРИТ!':'');
+f.style.left=(e.clientX-20)+'px';f.style.top=(e.clientY-30)+'px';document.body.appendChild(f);setTimeout(()=>f.remove(),850);
+if(crit&&navigator.vibrate)navigator.vibrate(15);render();dirty=true;});
+
+function render(){if(rt++%15===0)$('tT').classList.toggle('dot',TR.some(([k,t,ti,g])=>{const nx=trNext(k,ti);return nx&&g()>=nx[0];}));$('duV').textContent=fmt(S.du);$('diV').textContent=fmt(S.di);$('vnV').textContent=fmt(S.vnr);
+$('mLvl').textContent='Ур. '+level();
+$('stat').innerHTML='Сила клика: <b>'+fmt(CP)+'</b><br>Шанс крита: <b>'+(CC*100).toFixed(1)+'%</b> (×5)'+(AUTO?'<br>Авто-доход: <b>'+fmt(AUTO)+'/сек</b>':'');
+const q=dailyQuests();$('tQ').classList.toggle('dot',q.some(x=>(S.q.p[x.s]||0)>=x.n&&!S.q.c[x.id])||S.lastDaily!==dk()||Date.now()-(S.chest||0)>=108e5);}
+
+/* ---------- магазин ---------- */
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));b.classList.add('on');buildShop();});
+
+function buildShop(){const L=$('list');L.innerHTML='';items=[];const my=++rid;
+if(tab==='top')return buildTop(L,my);if(tab==='quests')return buildQuests(L);if(tab==='trophy')return buildTrophies(L);if(tab==='skins')return buildSkins(L);
+UPS.filter(u=>u.tab===tab).forEach(u=>{const d=document.createElement('div');d.className='it';
+d.innerHTML='<div class="ic">'+ICON[tab]+'</div><div class="tx"><b>'+esc(u.name)+' <em></em></b><span>'+esc(u.desc)+'</span></div><button></button>';
+const it={u,b:d.querySelector('button'),e:d.querySelector('em')};it.b.onclick=()=>buy(it);items.push(it);L.appendChild(d);});refresh();}
+function refresh(){dirty=false;items.forEach(it=>{const u=it.u,l=lv(u.id);it.e.textContent=u.once?'':'Ур. '+l;
+if(u.once&&l){it.b.textContent='Есть';it.b.disabled=true;it.b.className='ok';return;}
+const p=price(u);it.b.textContent=fmt(p)+' '+(u.cur==='du'?'дул':u.cur==='di'?'дин':'вин');it.b.disabled=have(u)<p;});}
+function buy(it){const u=it.u,p=price(u);if(have(u)<p||(u.once&&lv(u.id)))return;S[u.cur]-=p;S.levels[u.id]=lv(u.id)+1;
+SND.buy();checkDay();track('buys');recalc();render();refresh();save();}
+
+function trNext(k,ti){return ti.find(x=>!(S.tr||{})[k+'_'+x[0]]);}
+function buildTrophies(L){TR.forEach(([k,t,ti,get])=>{const v=get(),nx=trNext(k,ti),d=document.createElement('div');d.className='it';
+if(!nx){d.innerHTML='<div class="ic">'+I('trophy')+'</div><div class="tx"><b>'+t+'</b><span>Все награды получены</span></div><button disabled>ГОТОВО</button>';L.appendChild(d);return;}
+const n=nx[0],r=nx[1],ok=v>=n;
+d.innerHTML='<div class="ic">'+I('trophy')+'</div><div class="tx"><b>'+t+': '+fmt(n)+'</b><span>Награда: '+rewTxt(r)+' | '+fmt(Math.min(v,n))+'/'+fmt(n)+'</span><div class="bar"><i style="width:'+Math.min(100,v/n*100)+'%"></i></div></div><button '+(ok?'class="ok"':'disabled')+'>ЗАБРАТЬ</button>';
+d.querySelector('button').onclick=()=>{S.tr=S.tr||{};S.tr[k+'_'+n]=1;SND.claim();give(r);toast('+ '+rewTxt(r));render();save();buildShop();};L.appendChild(d);});}
+function buildQuests(L){const day=dk(),y=dk(new Date(Date.now()-864e5)),can=S.lastDaily!==day;
+const dd=document.createElement('div');dd.className='it';dd.innerHTML='<div class="ic">'+I('gift')+'</div><div class="tx"><b>Ежедневная награда</b><span>Серия: '+(can&&S.lastDaily!==y?0:S.streak)+' дн.</span></div><button class="'+(can?'ok':'')+'">'+(can?'ЗАБРАТЬ':'ЗАБРАНО')+'</button>';
+dd.querySelector('button').onclick=openDaily;L.appendChild(dd);
+const cl=Math.max(0,108e5-(Date.now()-(S.chest||0))),ch=document.createElement('div');ch.className='it';
+ch.innerHTML='<div class="ic">'+I('gift')+'</div><div class="tx"><b>Сундук бонусов</b><span>'+(cl?'Откроется через '+Math.ceil(cl/60000)+' мин':'Готов: +'+fmt(CP*100)+' дулеров и 3 динисов')+'</span></div><button '+(cl?'disabled':'class="ok"')+'>ОТКРЫТЬ</button>';
+ch.querySelector('button').onclick=()=>{S.chest=Date.now();SND.claim();give({du:CP*100,di:3});toast('Сундук: +'+fmt(CP*100)+' дулеров, +3 динисов');render();save();buildShop();};L.appendChild(ch);
+checkDay();dailyQuests().forEach(q=>{const p=Math.min(S.q.p[q.s]||0,q.n),done=p>=q.n,got=S.q.c[q.id];
+const d=document.createElement('div');d.className='it';
+d.innerHTML='<div class="ic">'+I('list')+'</div><div class="tx"><b>'+QT[q.s].replace('{n}',fmt(q.n))+'</b><span>Награда: '+rewTxt(q.r)+' · '+fmt(p)+'/'+fmt(q.n)+'</span><div class="bar"><i style="width:'+p/q.n*100+'%"></i></div></div><button class="'+(done&&!got?'ok':'')+'" '+(done&&!got?'':'disabled')+'>'+(got?'ГОТОВО':'ЗАБРАТЬ')+'</button>';
+d.querySelector('button').onclick=()=>{SND.claim();S.q.c[q.id]=1;give(q.r);toast('+ '+rewTxt(q.r));render();save();buildShop();};L.appendChild(d);});
+const n=document.createElement('div');n.style.cssText='text-align:center;font-size:10px;color:#8a96b5;padding:8px';n.textContent='Задания обновляются каждый день';L.appendChild(n);}
+setInterval(()=>{if((tab==='quests'||tab==='trophy')&&$('app').style.display==='flex')buildShop();},4000);
+
+function achBtn(){const b=document.createElement('button');b.className='btn gold';b.innerHTML=I('send')+' ВЫЛОЖИТЬ ДОСТИЖЕНИЕ';b.onclick=openAch;return b;}
+
+function openAch(){
+if(guest)return toast('Гости не могут выкладывать. Зарегистрируйся!');
+const wait=3600e3-(Date.now()-(S.lastPost||0));
+if(wait>0)return toast('Следующее через '+Math.ceil(wait/60000)+' мин');
+const m=modal('<h3>ДОСТИЖЕНИЕ</h3><div class="row"><div class="n">Уровень '+level()+'<small>Заработано: '+fmt(S.total)+' · Кликов: '+fmt(S.clicks)+' · Критов: '+fmt(S.crits)+' · Серия: '+S.streak+' дн.</small></div></div><input class="inp" id="aMsg" maxlength="60" placeholder="Комментарий (необязательно)" style="margin-top:10px"><button class="btn gold" id="aSend">ОТПРАВИТЬ</button><button class="btn dim" id="aX">ОТМЕНА</button>');
+m.querySelector('#aX').onclick=()=>m.remove();
+m.querySelector('#aSend').onclick=async e=>{e.target.disabled=true;
+try{await addDoc(collection(db,'achievements'),{uid:me,nick:S.nick,avatar:S.avatar,level:level(),total:Math.floor(S.total),clicks:S.clicks,crits:S.crits,streak:S.streak,msg:m.querySelector('#aMsg').value.slice(0,60),at:Date.now()});
+S.lastPost=Date.now();save();SND.claim();toast('Достижение отправлено!');m.remove();}
+catch(err){toast('Ошибка отправки');e.target.disabled=false;}};}
+
+async function openProfile(id,p){const m=modal('<h3>'+esc(p.nick)+'</h3><div id="pf" style="text-align:center;color:#8a96b5">Загрузка…</div>');
+try{const x=await getDoc(doc(db,'users',id)),d=x.data()||{};let P={};try{P=JSON.parse(d.save||'{}');}catch(e){}
+const lv=k=>(P.levels||{})[k]||0,grp={click:[],crit:[],mega:[],auto:[],souv:[]};
+UPS.forEach(u=>{const l=lv(u.id);if(l)grp[u.tab].push(u.name+(u.once?'':' ур.'+l));});
+const NM={click:'Клик',crit:'Удача',mega:'Мега',auto:'Авто'},lst=a=>'<div style="font-size:10px;line-height:1.6;text-align:left">'+(a.length?a.map(esc).join(', '):'нет')+'</div>',hd=t=>'<div class="lb" style="color:var(--c);margin-top:8px">'+t+'</div>';
+let h='<h3>'+esc(d.nick||p.nick)+'</h3><div class="ava" style="width:72px;height:72px;margin:0 auto 8px;border:2px solid var(--c);border-radius:50%;overflow:hidden">'+av(d.avatar||p.avatar,d.isAdmin===true)+'</div>'+(d.isAdmin===true?'<div style="text-align:center;margin-bottom:6px">'+ABADGE+'</div>':'');
+h+='<div style="text-align:center;font-size:11px;color:var(--g);margin-bottom:10px">Уровень '+(Math.floor(Math.sqrt((P.total||0)/100))+1)+'</div>';
+h+='<div style="display:flex;gap:6px;margin-bottom:8px"><div class="cur"><b>'+fmt(P.du||0)+'</b><span>ДУЛЕРЫ</span></div><div class="cur di"><b>'+fmt(P.di||0)+'</b><span>ДИНИСЫ</span></div><div class="cur vnr"><b>'+fmt(P.vnr||0)+'</b><span>ВИНЕРЫ</span></div></div>';
+h+='<div class="lb">Кликов: '+fmt(P.clicks||0)+' · Критов: '+fmt(P.crits||0)+' · Серия: '+(P.streak||0)+' дн.</div>';
+if(!d.save)h+='<div class="lb">Игрок ещё не сохранял прогресс в облако</div>';
+Object.keys(NM).forEach(k=>{h+=hd(NM[k]+' ('+grp[k].length+')')+lst(grp[k]);});
+h+=hd('Сувениры ('+grp.souv.length+' из 100)')+lst(grp.souv)+'<button class="btn dim" id="pfX" style="margin-top:12px">ЗАКРЫТЬ</button>';
+m.querySelector('.mod').innerHTML=h;m.querySelector('#pfX').onclick=()=>m.remove();}
+catch(e){m.querySelector('#pf').textContent='Не удалось загрузить: '+(e.code||e.message);}}
+const num=v=>Math.max(0,Math.floor(+v||0));
+function openGift(u){const self=u.id===me,m=modal('<h3>БАЛАНС: '+(self?'СЕБЕ':esc(u.nick))+'</h3><div class="lb">Дулеры</div><input class="inp" id="gD" type="number" min="0" placeholder="0"><div class="lb">Динисы</div><input class="inp" id="gI" type="number" min="0" placeholder="0"><div class="lb">Винеры</div><input class="inp" id="gV" type="number" min="0" placeholder="0"><button class="btn gold" id="gOk">ВЫДАТЬ</button><button class="btn dim" id="gX">ЗАКРЫТЬ</button>');
+m.querySelector('#gX').onclick=()=>m.remove();
+m.querySelector('#gOk').onclick=async()=>{const r={du:num(m.querySelector('#gD').value),di:num(m.querySelector('#gI').value),vnr:num(m.querySelector('#gV').value)};if(!r.du&&!r.di&&!r.vnr)return toast('Введи сумму');
+try{if(self){give(r);render();save();schedule();}else await addDoc(collection(db,'gifts'),{uid:u.id,...r,by:S.nick,at:Date.now()});SND.claim();toast('Выдано: '+rewTxt(r));m.remove();}catch(e){toast('Ошибка: '+(e.code||e.message));}};}
+function openEvent(){const m=modal('<h3>СОБЫТИЕ ДЛЯ ВСЕХ</h3><div class="lb">Название</div><input class="inp" id="eN" maxlength="24" value="Праздник"><div style="display:flex;gap:6px"><button class="btn" data-n="Праздник">Праздник</button><button class="btn" data-n="Админ абьюз">Админ абьюз</button></div><div class="lb">Множитель дохода (2-100)</div><input class="inp" id="eM" type="number" value="2"><div class="lb">Длительность, минут (1-1440)</div><input class="inp" id="eT" type="number" value="60"><button class="btn gold" id="eGo">ЗАПУСТИТЬ ДЛЯ ВСЕХ</button><button class="btn red" id="eStop">ОСТАНОВИТЬ</button><button class="btn dim" id="eX">ЗАКРЫТЬ</button>');
+m.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{m.querySelector('#eN').value=b.dataset.n;});m.querySelector('#eX').onclick=()=>m.remove();
+m.querySelector('#eGo').onclick=async()=>{const mult=Math.min(100,Math.max(2,+m.querySelector('#eM').value||2)),min=Math.min(1440,Math.max(1,+m.querySelector('#eT').value||60)),name=m.querySelector('#eN').value.trim()||'Праздник';
+try{await setDoc(doc(db,'events','current'),{name,mult,kind:/абьюз/i.test(name)?'abuse':'fest',until:Date.now()+min*60000,by:S.nick,at:Date.now()});toast('Событие запущено');m.remove();}catch(e){toast('Ошибка: '+(e.code||e.message));}};
+m.querySelector('#eStop').onclick=async()=>{try{await deleteDoc(doc(db,'events','current'));toast('Событие остановлено');m.remove();}catch(e){toast('Ошибка: '+(e.code||e.message));}};}
+const okPromo=c=>/^[A-ZА-ЯЁ0-9_-]{3,30}$/.test(c);
+function openPromo(){if(guest)return toast('Сначала зарегистрируйся');const m=modal('<h3>ПРОМОКОД</h3><input class="inp" id="pcIn" placeholder="Введи промокод" autocomplete="off" autocapitalize="characters"><button class="btn gold" id="pcOk">АКТИВИРОВАТЬ</button><button class="btn dim" id="pcX">ЗАКРЫТЬ</button>');
+m.querySelector('#pcX').onclick=()=>m.remove();
+m.querySelector('#pcOk').onclick=async()=>{const c=m.querySelector('#pcIn').value.trim().toUpperCase();if(!okPromo(c))return toast('Неверный промокод');
+try{const x=await getDoc(doc(db,'promos',c));if(!x.exists())return toast('Промокод не найден');const d=x.data();
+if(d.max>0){const n=(await getCountFromServer(collection(db,'promos',c,'used'))).data().count;if(n>=d.max)return toast('Промокод закончился');}
+try{await setDoc(doc(db,'promos',c,'used',me),{at:Date.now()});}catch(e){return toast('Ты уже активировал этот промокод');}
+const r={du:num(d.du),di:num(d.di),vnr:num(d.vnr)};give(r);SND.claim();toast('Промокод: +'+rewTxt(r));render();save();schedule();m.remove();}catch(e){toast('Ошибка: '+(e.code||e.message));}};}
+function openPromoAdmin(){const m=modal('<h3>ПРОМОКОДЫ</h3><div class="lb">Название промокода</div><input class="inp" id="paC" maxlength="30" placeholder="Например: PIRATE2026" autocapitalize="characters"><div class="lb">Приз: дулеры</div><input class="inp" id="paD" type="number" min="0"><div class="lb">Приз: динисы</div><input class="inp" id="paI" type="number" min="0"><div class="lb">Приз: винеры</div><input class="inp" id="paV" type="number" min="0"><div class="lb">Лимит активаций (0 = без лимита)</div><input class="inp" id="paM" type="number" min="0" value="0"><button class="btn gold" id="paGo">ВЫПУСТИТЬ ПРОМОКОД</button><div id="paL">Загрузка…</div><button class="btn dim" id="paX">ЗАКРЫТЬ</button>');
+m.querySelector('#paX').onclick=()=>m.remove();
+async function ld(){const l=m.querySelector('#paL');l.innerHTML='';try{const q=await getDocs(collection(db,'promos'));if(q.empty)l.textContent='Промокодов нет';
+q.forEach(d=>{const x=d.data(),r=document.createElement('div');r.className='row';r.innerHTML='<div class="n">'+esc(d.id)+'<small>'+rewTxt(x)+(x.max?' | лимит '+x.max:'')+'</small></div><button class="red">УДАЛИТЬ</button>';
+r.querySelector('button').onclick=async()=>{try{await deleteDoc(doc(db,'promos',d.id));ld();}catch(e){toast('Ошибка: '+(e.code||e.message));}};l.appendChild(r);});}catch(e){l.textContent='Ошибка: '+(e.code||e.message);}}
+m.querySelector('#paGo').onclick=async()=>{const c=m.querySelector('#paC').value.trim().toUpperCase(),r={du:num(m.querySelector('#paD').value),di:num(m.querySelector('#paI').value),vnr:num(m.querySelector('#paV').value),max:num(m.querySelector('#paM').value)};
+if(!okPromo(c))return toast('Название: 3-30 символов, буквы, цифры, _ -');if(!r.du&&!r.di&&!r.vnr)return toast('Укажи приз');
+try{await setDoc(doc(db,'promos',c),{...r,by:S.nick,at:Date.now()});toast('Промокод выпущен: '+c);m.querySelector('#paC').value='';ld();}catch(e){toast('Ошибка: '+(e.code||e.message));}};ld();}
+function antiCheat(e){if(isAdmin||acLock||!me)return;if(!e.isTrusted){cheat();return;}
+const t=e.timeStamp;if(lastT){const dt=t-lastT;if(dt>0&&dt<1000){ints.push(dt);if(ints.length>24)ints.shift();
+if(ints.length>=20){const mean=ints.reduce((a,b)=>a+b,0)/ints.length,sd=Math.sqrt(ints.reduce((a,b)=>a+(b-mean)*(b-mean),0)/ints.length);if(sd<3.5)cheat();}}else ints=[];}lastT=t;}
+function cheat(){if(isAdmin||acLock)return;acLock=true;ints=[];S.acw=(S.acw||0)+1;save();
+if(S.acw===1){const m=modal('<h3 style="color:#ff4d4d">ПРЕДУПРЕЖДЕНИЕ</h3><div style="text-align:center;font-size:13px;line-height:1.6;color:#ffb3b3">Обнаружен автокликер: нажатия идут через одинаковые промежутки времени.<br>Ещё одно нарушение и аккаунт будет забанен.</div><button class="btn red" id="acOk" style="margin-top:14px">ПОНЯТНО</button>');
+m.querySelector('#acOk').onclick=()=>m.remove();setTimeout(()=>{acLock=false;},15000);}else autoBan();}
+async function autoBan(){const id=me,g=guest;if(g)lsSet('bt_ac','1');
+else try{await updateDoc(doc(db,'users',id),{score:0,autoBan:true,banReason:'Автокликер'});await setDoc(doc(db,'bans',id),{reason:'Автокликер (авто)',by:'АнтиЧит',at:Date.now()});}catch(e){}
+kick('Автокликер');}
+let gateOk=false;
+async function gate(){return true;}
+function pickReason(nick){return new Promise(res=>{const m=modal('<h3>Причина бана: '+esc(nick)+'</h3><div id="rl"></div><button class="btn dim" id="rX">ОТМЕНА</button>');let d=0;
+const f=v=>{if(d)return;d=1;m.remove();res(v);};REASONS.forEach(t=>{const b=document.createElement('button');b.className='btn';b.style.cssText='font-size:11px;padding:8px';b.textContent=t;b.onclick=()=>f(t);m.querySelector('#rl').appendChild(b);});
+m.querySelector('#rX').onclick=()=>f(null);m.addEventListener('click',e=>{if(e.target===m)f(null);});});}
+async function banUser(u){const why=await pickReason(u.nick);if(!why)return false;const d={reason:why,by:S.nick,at:Date.now()};
+await Promise.all([setDoc(doc(db,'bans',u.id),d),u.dev?setDoc(doc(db,'devbans',u.dev),{...d,uid:u.id}):0,updateDoc(doc(db,'users',u.id),{banned:true,banReason:why,score:0,resetToken:Date.now()})]);
+try{const q=await getDocs(query(collection(db,'achievements'),where('uid','==',u.id)));await Promise.all(q.docs.map(x=>deleteDoc(x.ref)));}catch(e){}
+topC={};return true;}
+async function unbanUser(u){await Promise.all([deleteDoc(doc(db,'bans',u.id)),u.dev?deleteDoc(doc(db,'devbans',u.dev)):0,updateDoc(doc(db,'users',u.id),{banned:false,autoBan:false,banReason:''})]);topC={};}
+function topAdmin(L,a){const w=document.createElement('div');w.style.cssText='display:flex;gap:6px';
+w.innerHTML='<button class="btn red" style="font-size:10px">ОЧИСТИТЬ ТОП-10</button><button class="btn red" style="font-size:10px">СБРОСИТЬ ВЕСЬ ТОП</button>';
+const[b1,b2]=w.querySelectorAll('button');
+b1.onclick=async()=>{if(!(await gate()))return;if(!confirm('Обнулить рейтинг у игроков из топ-10?'))return;
+try{await resetMany(a);toast('Топ-10 очищен');buildShop();}catch(e){toast('Ошибка: '+(e.code||e.message));}};
+b2.onclick=async()=>{if(!(await gate()))return;if(!confirm('Обнулить рейтинг у ВСЕХ игроков?'))return;
+try{const sn=await getDocs(collection(db,'users'));await resetMany(sn.docs.map(d=>({id:d.id})));toast('Рейтинг сброшен');buildShop();}catch(e){toast('Ошибка: '+(e.code||e.message));}};
+L.appendChild(w);}
+async function buildTop(L,my){if(guest){L.innerHTML='<div style="text-align:center;padding:20px;color:#8a96b5">Войди по коду, чтобы видеть топ</div>';return;}L.innerHTML='<div style="text-align:center;padding:20px;color:#8a96b5">Загрузка топа…</div>';
+try{let a;if(topC.a&&Date.now()-topC.t<60000)a=topC.a;else{const s=await getDocs(collection(db,'users'));a=[];s.forEach(d=>{const x=d.data();if(!x.banned&&!x.autoBan)a.push({id:d.id,dev:x.dev,adm:x.isAdmin===true,nick:x.nick,avatar:x.avatar,score:x.score});});a.sort((p,q)=>(q.score||0)-(p.score||0));a=a.slice(0,10);topC={a,t:Date.now()};}if(my!==rid)return;
+a.sort((p,q)=>(q.score||0)-(p.score||0));L.innerHTML='';L.appendChild(achBtn());if(isAdmin)topAdmin(L,a);
+if(!a.length)L.insertAdjacentHTML('beforeend','<div style="text-align:center;padding:20px;color:#8a96b5">Топ пока пуст</div>');
+a.slice(0,10).forEach((p,i)=>{const d=document.createElement('div');d.className='it'+(p.adm?' isadm':'');
+d.innerHTML='<div class="rank r'+(i<3?i+1:0)+'">'+(i+1)+'</div><div class="ic">'+av(p.avatar,p.adm)+'</div><div class="tx"><b>'+esc(p.nick)+(p.adm?ABADGE:'')+'</b><span>'+fmt(p.score||0)+' дулеров</span></div>'+(isAdmin&&!p.adm&&p.id!==me?'<button class="ban">БАН</button>':'');const bn=d.querySelector('.ban');
+if(bn)bn.onclick=async e=>{e.stopPropagation();try{if(await banUser(p)){toast('Забанен: '+p.nick);buildShop();}}catch(e){toast('Ошибка: '+(e.code||e.message));}};d.onclick=()=>openProfile(p.id,p);L.appendChild(d);});}
+catch(e){L.innerHTML='<div style="text-align:center;padding:20px;color:#ff5555">Не удалось загрузить топ<br><small>'+esc(e.code||e.message||'')+'</small></div>';}}
+
+/* ---------- ежедневная награда ---------- */
+function openDaily(){const day=dk(),y=dk(new Date(Date.now()-864e5)),can=S.lastDaily!==day;
+const s=S.lastDaily===y?S.streak:(can?0:S.streak),cur=can?s%7:-1,doneN=can?s%7:((S.streak-1)%7)+1;
+let h='<h3>ЕЖЕДНЕВНАЯ НАГРАДА</h3><div class="days">';
+REW.forEach((r,i)=>{const r2={...r};if(r2.du)r2.du*=CP*10;h+='<div class="day'+(i<doneN?' done':'')+(i===cur?' now':'')+'">День '+(i+1)+'<big>'+I(i===6?'gem':r.vnr?'trophy':r.di?'bolt':'coin')+'</big>'+rewTxt(r2).replace(' + ','<br>')+'</div>';});
+h+='</div><button class="btn gold" id="dClaim" '+(can?'':'disabled')+'>'+(can?'ЗАБРАТЬ НАГРАДУ':'Приходи завтра')+'</button><button class="btn dim" id="dClose">ЗАКРЫТЬ</button>';
+const m=modal(h);m.querySelector('#dClose').onclick=()=>m.remove();
+m.querySelector('#dClaim').onclick=()=>{if(S.lastDaily===dk())return;const r={...REW[s%7]};if(r.du)r.du*=CP*10;
+SND.claim();give(r);S.streak=s+1;S.lastDaily=dk();toast('+ '+rewTxt(r));render();save();m.remove();if(tab==='quests')buildShop();};}
+
+/* ---------- настройки и админка ---------- */
+$('gear').onclick=()=>{
+const m=modal('<h3>НАСТРОЙКИ</h3><div class="lb">Фон</div><div class="avs" id="bgs"></div><div class="lb">Музыка</div><div id="trk"></div><button class="btn" id="sMus"></button><button class="btn" id="sSfx"></button><div class="lb">Громкость музыки</div><input type="range" id="vol" min="0" max="100" style="width:100%;margin-bottom:12px"><button class="btn gold" id="sDay">ЕЖЕДНЕВНАЯ НАГРАДА</button><button class="btn" id="sPromo">ПРОМОКОД</button>'+(lsGet('bt_code')?'<button class="btn" id="sCode">МОЙ КОД</button>':'')+(isAdmin?'<button class="btn red" id="sAdm">АДМИНКА</button>':'<div class="lb">Код админа</div><input class="inp" id="admIn" placeholder="Введи код админа" autocomplete="off" autocapitalize="characters"><button class="btn" id="admOk">ВВЕСТИ КОД</button>')+'<button class="btn dim" id="sOut">ВЫЙТИ</button><button class="btn dim" id="sX">ЗАКРЫТЬ</button>');
+const g=m.querySelector('#bgs'),tk=m.querySelector('#trk'),mu=m.querySelector('#sMus'),sf=m.querySelector('#sSfx'),vo=m.querySelector('#vol');
+BGS.forEach((b,i)=>{const d=document.createElement('div');d.className='av'+((S.bg||0)===i?' sel':'');d.style.background=b[1];
+d.onclick=()=>{S.bg=i;applyBg();save();toast('Фон: '+b[0]);g.querySelectorAll('.av').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');};g.appendChild(d);});
+function paint(){tk.innerHTML='';TRACKS.forEach((t,i)=>{const b=document.createElement('button');b.className='btn'+((S.track||0)===i&&!S.musOff?' gold':'');b.textContent=t.n;
+b.onclick=()=>{S.track=i;S.musOff=false;bgm.failed=false;playMusic();save();paint();};tk.appendChild(b);});
+mu.textContent=S.musOff?'МУЗЫКА: ВЫКЛ':'МУЗЫКА: ВКЛ';sf.textContent=S.sfxOff?'ЗВУКИ: ВЫКЛ':'ЗВУКИ: ВКЛ';}
+mu.onclick=()=>{S.musOff=!S.musOff;if(S.musOff)stopMusic();else playMusic();save();paint();};
+sf.onclick=()=>{S.sfxOff=!S.sfxOff;save();paint();if(!S.sfxOff)SND.buy();};
+vo.value=Math.round((S.vol??.5)*100);vo.oninput=()=>{S.vol=vo.value/100;bgm.volume=S.vol;save();};
+paint();
+m.querySelector('#sDay').onclick=()=>{m.remove();openDaily();};
+if(isAdmin)m.querySelector('#sAdm').onclick=()=>{m.remove();openAdmin();};
+m.querySelector('#sPromo').onclick=()=>{m.remove();openPromo();};
+const ao=m.querySelector('#admOk');
+if(ao)ao.onclick=async()=>{if(guest)return toast('Сначала зарегистрируйся');const c=m.querySelector('#admIn').value.trim().toUpperCase();
+if(!/^[A-Z0-9_-]{6,40}$/.test(c))return toast('Неверный код');
+try{await updateDoc(doc(db,'users',me),{isAdmin:true,adminCode:c});isAdmin=true;$('mAva').dataset.a='true';$('mAva').innerHTML=av(S.avatar,true);SND.claim();toast('Доступ админа получен');m.remove();}catch(e){toast('Неверный код админа');}};
+const cb=m.querySelector('#sCode');if(cb)cb.onclick=()=>showCode(lsGet('bt_code'));
+m.querySelector('#sOut').onclick=async()=>{if(lsGet('bt_code')&&!confirm('Ты сохранил свой код? Без него войти в аккаунт не получится.'))return;save();await sync(true);try{await signOut(auth);}catch(e){}lsDel('bt_code');location.reload();};
+m.querySelector('#sX').onclick=()=>m.remove();};
+
+async function resetMany(arr){topC={};for(let i=0;i<arr.length;i+=400){const b=writeBatch(db),t=Date.now();arr.slice(i,i+400).forEach(u=>b.update(doc(db,'users',u.id),{score:0,resetToken:t}));await b.commit();}}
+
+function askPass(t,type='password',ph='Пароль'){return new Promise(res=>{const m=modal('<h3>'+t+'</h3><input class="inp" id="pw" type="'+type+'" placeholder="'+ph+'"><button class="btn gold" id="pOk">OK</button><button class="btn dim" id="pX">ОТМЕНА</button>');let d=0;
+const f=v=>{if(d)return;d=1;m.remove();res(v);};m.querySelector('#pOk').onclick=()=>f(m.querySelector('#pw').value);m.querySelector('#pX').onclick=()=>f(null);m.addEventListener('click',e=>{if(e.target===m)f(null);});});}
+async function openAdmin(){if(!isAdmin||!(await gate()))return;const m=modal('<h3>АДМИНКА</h3><div id="adm">Загрузка…</div>');
+async function load(){const box=m.querySelector('#adm');
+try{const s=await getDocs(collection(db,'users'));const a=[];s.forEach(d=>a.push({id:d.id,...d.data()}));a.sort((p,q)=>(q.score||0)-(p.score||0));
+const bs=await getDocs(collection(db,'bans')),bm={};bs.forEach(d=>bm[d.id]=d.data());a.forEach(u=>{if(bm[u.id]||u.autoBan){u.banned=true;u.banReason=u.banReason||(bm[u.id]||{}).reason;}});
+box.innerHTML='<button class="btn" id="aAch">ДОСТИЖЕНИЯ ИГРОКОВ</button><button class="btn gold" id="aEv">СОБЫТИЕ ДЛЯ ВСЕХ (ПРАЗДНИК)</button><button class="btn gold" id="aPromo">ПРОМОКОДЫ</button><button class="btn gold" id="aSelf">ПОПОЛНИТЬ СЕБЕ</button><button class="btn red" id="r10">УДАЛИТЬ ИСТОРИЮ ТОП-10</button><button class="btn red" id="rAll">СБРОСИТЬ ВЕСЬ ТОП</button><div id="uL"></div><button class="btn dim" id="aX">ЗАКРЫТЬ</button>';
+box.querySelector('#aX').onclick=()=>m.remove();
+box.querySelector('#aEv').onclick=openEvent;box.querySelector('#aPromo').onclick=openPromoAdmin;box.querySelector('#aSelf').onclick=()=>openGift({id:me,nick:S.nick});
+
+box.querySelector('#aAch').onclick=async()=>{try{const q=await getDocs(query(collection(db,'achievements'),orderBy('at','desc'),limit(30)));
+const m2=modal('<h3>ДОСТИЖЕНИЯ</h3><div id="aL"></div>'),l=m2.querySelector('#aL');if(q.empty)l.textContent='Пока пусто';
+q.forEach(d=>{const x=d.data(),r=document.createElement('div');r.className='row';
+r.innerHTML='<div class="ic">'+av(x.avatar)+'</div><div class="n">'+esc(x.nick)+' · ур. '+x.level+'<small>'+fmt(x.total)+' заработано · '+x.clicks+' кликов · '+new Date(x.at).toLocaleDateString('ru')+(x.msg?' · «'+esc(x.msg)+'»':'')+'</small></div>';l.appendChild(r);});}
+catch(e){toast('Нет доступа к достижениям');}};
+box.querySelector('#r10').onclick=async()=>{if(!confirm('Обнулить счёт у игроков из топ-10?'))return;await resetMany(a.filter(u=>!u.banned).slice(0,10));toast('Топ-10 очищен');load();};
+box.querySelector('#rAll').onclick=async()=>{if(!confirm('Обнулить счёт у ВСЕХ игроков?'))return;await resetMany(a);toast('Топ сброшен');load();};
+const L=box.querySelector('#uL');
+a.forEach(u=>{const r=document.createElement('div');r.className='row adm';r.innerHTML='<div class="ic">'+av(u.avatar,u.isAdmin)+'</div><div class="n">'+esc(u.nick||'?')+(u.isAdmin?' [админ]':'')+'<small>'+fmt(u.score||0)+(u.banned?' · ЗАБАНЕН: '+esc(u.banReason||'причина не указана'):'')+'</small></div><div class="bt"><button data-a="z">СБРОС</button><button data-a="g">БАЛАНС</button><button data-a="a">'+(u.isAdmin?'-админ':'+админ')+'</button><button class="red" data-a="b">'+(u.banned?'РАЗБАН':'БАН')+'</button></div>';
+const self=u.id===me||u.isAdmin;
+r.querySelector('[data-a=z]').onclick=async()=>{await resetMany([u]);load();};
+r.querySelector('[data-a=g]').onclick=()=>openGift(u);
+const ba=r.querySelector('[data-a=a]');if(u.id===me)ba.disabled=true;ba.onclick=async()=>{await updateDoc(doc(db,'users',u.id),{isAdmin:!u.isAdmin});load();};
+const bb=r.querySelector('[data-a=b]');if(self)bb.disabled=true;
+bb.onclick=async()=>{try{if(u.banned){if(!confirm('Разбанить '+u.nick+'?'))return;await unbanUser(u);}else if(!(await banUser(u)))return;}catch(e){toast('Ошибка: '+(e.code||e.message));}load();};
+L.appendChild(r);});}
+catch(e){box.textContent='Нет доступа. Проверь правила Firestore и поле isAdmin.';}}
+load();}
+$('gear').innerHTML=I('gear');setInterval(evTick,5000);
+let abT=0;setInterval(()=>{if(!document.body.classList.contains('abuse'))return;const c=document.createElement('div');c.className='coin';c.style.left=Math.random()*96+'vw';document.body.appendChild(c);setTimeout(()=>c.remove(),2300);if(++abT%25===0)drone();},300);
+function drone(){const b=document.createElement('button');b.className='drone';b.innerHTML=I('star');b.style.top=(12+Math.random()*50)+'%';document.body.appendChild(b);let g=0;
+b.onclick=()=>{if(g)return;g=1;const v=Math.floor((CP*40+AUTO*40)*(.8+Math.random()*.6));S.du+=v;S.total+=v;SND.claim();toast('Золотой дрон: +'+fmt(v));b.remove();render();};setTimeout(()=>b.remove(),9000);}
+setInterval(()=>{if(me&&Math.random()<.5)drone();},45000);
+devBanned();const unlock=()=>{ac();if(me&&!playing&&!S.musOff&&!bgm.failed)playMusic();};
+['click','touchend','pointerup'].forEach(ev=>document.addEventListener(ev,unlock,{passive:true}));
+const sc=lsGet('bt_code');if(sc)loginCode(sc,true).finally(hideSplash);else hideSplash();setTimeout(hideSplash,8000);
+})().catch(function(e){var t=document.getElementById('splashT');if(t)t.textContent='Не удалось загрузить игру: '+(e&&e.message?e.message:e)+'. Проверь интернет.';var sp=document.querySelector('.spin');if(sp)sp.style.display='none';var b=document.getElementById('splashB');if(b)b.style.display='block';var s=document.getElementById('splash');if(s)s.style.display='flex';});
+</script>
+<script>setTimeout(function(){if(!window.__ready){var t=document.getElementById('splashT');if(t)t.textContent='Долгая загрузка. Проверь интернет или нажми «Повторить».';var b=document.getElementById('splashB');if(b)b.style.display='block';}},15000);</script>
+<script>if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});</script>
+</body>
+</html>
