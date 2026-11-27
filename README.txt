@@ -9,7 +9,7 @@
   2. Нажми "Add file" > "Upload files", загрузи ВСЕ файлы из этой папки (index.html, manifest.json, sw.js, три png), нажми "Commit changes".
   3. Открой Settings > Pages > Branch: main, папка /(root) > Save.
   4. Через 1-2 минуты появится адрес вида https://ТВОЙ_НИК.github.io/bermuda/
-  ВАЖНО: на GitHub Pages игра лежит в подпапке /bermuda/. Если APK не открывает игру, возьми вариант Б.
+  Игра будет работать и из подпапки, адреса в манифесте относительные.
 Вариант Б - Firebase Hosting (нужен компьютер): установи Node.js, затем в этой папке выполни
   npm i -g firebase-tools, firebase login, firebase init hosting (папка ".", не перезаписывать index.html), firebase deploy.
   Адрес будет https://gygaeroe.web.app
@@ -21,3 +21,5 @@
 
 ШАГ 3. Если не работает вход
   Firebase > Authentication > Settings > Authorized domains > добавь адрес, где лежит игра.
+
+ПРОЩЕ ВСЕГО БЕЗ APK: открой адрес игры в Chrome на телефоне, меню (три точки) > "Установить приложение" или "Добавить на главный экран". Появится иконка, игра откроется на весь экран без рекламы.
